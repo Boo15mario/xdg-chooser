@@ -1,6 +1,6 @@
 Name:           xdg-chooser
 Version:        0.1.1
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Desktop-agnostic default application chooser (GTK4)
 
 License:        MIT
@@ -62,6 +62,15 @@ install -p -m 0644 data/xdg-chooser.desktop \
 %{_datadir}/applications/xdg-chooser.desktop
 
 %changelog
+* Fri Dec 18 2026 Alek Don Balaberda <alek@boo15mario.com> - 0.1.1-2
+- Fix "Set as Default" silently not taking effect (Hermes review
+  finding #17): when a desktop-specific user mimeapps.list exists
+  it outranks the generic file on load, so saves now go to the
+  authoritative user file (the desktop-specific one when present,
+  otherwise the generic one). The chooser reloads the effective
+  settings after saving and shows save failures in the page
+  instead of reporting silent success.
+
 * Fri Dec 18 2026 Alek Don Balaberda <alek@boo15mario.com> - 0.1.1-1
 - Initial package of xdg-chooser 0.1.1 for the Access OS COPR:
   binary and desktop entry. Crates.io dependencies are vendored

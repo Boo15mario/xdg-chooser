@@ -147,6 +147,17 @@ impl CategoryPage {
             .css_classes(["boxed-list"])
             .build();
 
+        // Error label for save failures (Hermes #17: a failed or
+        // ineffective save must not look like success). Hidden until
+        // a "Set as Default" attempt actually fails.
+        let error_label = Label::new(None);
+        error_label.add_css_class("error");
+        error_label.set_halign(gtk::Align::Start);
+        error_label.set_wrap(true);
+        error_label.set_visible(false);
+        let error_label = Rc::new(error_label);
+        section.append(error_label.as_ref());
+
         // Get apps for this category
         let apps = registry.apps_for_app_category(category);
 
@@ -170,17 +181,42 @@ impl CategoryPage {
                 let category_clone = category.clone();
                 let config_clone = Rc::clone(&config_rc);
                 let on_changed = Rc::clone(&on_default_changed);
+                let error_label_clone = Rc::clone(&error_label);
                 row.connect_set_default(move |app_id| {
                     let mut config = config_clone.borrow_mut();
                     for mime in category_clone.primary_mime_types() {
                         if let Err(e) = config.set_default(mime, &app_id) {
                             tracing::error!("Failed to set default for {}: {}", mime, e);
+                            error_label_clone.set_text(&format!(
+                                "Could not set the default for {}: {}",
+                                mime, e
+                            ));
+                            error_label_clone.set_visible(true);
                             return;
                         }
                     }
                     if let Err(e) = config.save() {
                         tracing::error!("Failed to save config: {}", e);
+                        error_label_clone.set_text(&format!(
+                            "Could not save the default applications: {}",
+                            e
+                        ));
+                        error_label_clone.set_visible(true);
+                        return;
                     }
+                    // Reload the effective settings from disk so the UI
+                    // reflects what actually wins now (Hermes #17),
+                    // instead of trusting the in-memory merged copy.
+                    if let Err(e) = config.reload() {
+                        tracing::error!("Failed to reload config after save: {}", e);
+                        error_label_clone.set_text(&format!(
+                            "Saved, but could not reload the effective settings: {}",
+                            e
+                        ));
+                        error_label_clone.set_visible(true);
+                        return;
+                    }
+                    error_label_clone.set_visible(false);
                     drop(config);
                     on_changed();
                 });

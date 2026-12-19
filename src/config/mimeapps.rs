@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
@@ -113,8 +113,16 @@ impl MimeAppsConfig {
         }
 
         // Merge all configs (lower priority files are loaded first, higher priority overwrites)
+        //
+        // Hermes finding #17: the write target must be the file that
+        // actually wins on load. If a desktop-specific user file
+        // (~/.config/<desktop>-mimeapps.list) exists, it outranks the
+        // generic ~/.config/mimeapps.list, so writing the generic file
+        // would silently not take effect. Write to the desktop-specific
+        // file in that case; otherwise the generic user file is the
+        // authoritative user config (it outranks every system file).
         let mut merged = MimeAppsConfig {
-            path: user_config, // We always write to ~/.config/mimeapps.list
+            path: Self::authoritative_user_path(&config_home, &desktop_lower),
             ..Default::default()
         };
 
@@ -126,6 +134,29 @@ impl MimeAppsConfig {
         }
 
         Ok(merged)
+    }
+
+    /// The user-level file a save must go to so the saved values are
+    /// the ones that win on the next load: the desktop-specific user
+    /// file when it exists, otherwise the generic user file.
+    pub fn authoritative_user_path(config_home: &Path, desktop_lower: &str) -> PathBuf {
+        let generic = config_home.join("mimeapps.list");
+        if desktop_lower.is_empty() {
+            return generic;
+        }
+        let specific = config_home.join(format!("{}-mimeapps.list", desktop_lower));
+        if specific.exists() {
+            specific
+        } else {
+            generic
+        }
+    }
+
+    /// Reload the effective configuration from disk, replacing this
+    /// config's contents (including its authoritative write path).
+    pub fn reload(&mut self) -> Result<()> {
+        *self = Self::load()?;
+        Ok(())
     }
 
     /// Merge another parsed config into this one (other takes priority)
@@ -431,6 +462,35 @@ mod tests {
         assert!(MimeAppsConfig::validate_mime_type("/subtype").is_err());
         assert!(MimeAppsConfig::validate_mime_type("type/").is_err());
         assert!(MimeAppsConfig::validate_mime_type("").is_err());
+    }
+
+    #[test]
+    fn test_authoritative_user_path() {
+        let dir = std::env::temp_dir().join(format!(
+            "xdg-chooser-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let generic = dir.join("mimeapps.list");
+
+        // No desktop-specific file: generic user file wins.
+        assert_eq!(
+            MimeAppsConfig::authoritative_user_path(&dir, "miracle"),
+            generic
+        );
+        // No desktop at all: generic user file wins.
+        assert_eq!(MimeAppsConfig::authoritative_user_path(&dir, ""), generic);
+
+        // Desktop-specific file exists: it is the authoritative target.
+        let specific = dir.join("miracle-mimeapps.list");
+        fs::write(&specific, "[Default Applications]\n").unwrap();
+        assert_eq!(
+            MimeAppsConfig::authoritative_user_path(&dir, "miracle"),
+            specific
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
